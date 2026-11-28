@@ -145,6 +145,9 @@ const Map<String, String> _knownAppNames = {
   'com.twitter.android': 'X (Twitter)',
   'com.discord': 'Discord',
   'com.android.chrome': 'Chrome',
+  'wellscreen.uninstall_protection_attempt':
+      'Uninstall protection: turn-off screen opened',
+  'wellscreen.uninstall_protection_off': 'Uninstall protection turned off',
   'com.reddit.frontpage': 'Reddit',
   'com.roblox.client': 'Roblox',
   'com.supercell.clashofclans': 'Clash of Clans',

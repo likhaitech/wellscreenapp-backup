@@ -35,6 +35,8 @@ import org.json.JSONObject
 object SmsAlertSender {
     private const val PREFS_NAME = "FlutterSharedPreferences"
     private const val PHONE_NUMBER_KEY = "flutter.parent_phone_number"
+    private const val ACTIVE_PROFILE_KEY = "flutter.active_child_profile_id"
+    private const val PROTECTION_SENT_KEY = "wellscreen_protection_sms_sent_json"
     private const val COOLDOWN_KEY = "wellscreen_sms_last_sent_json"
     private const val LOG_KEY = "flutter.sms_alert_log_json"
     private const val MAX_LOG_ENTRIES = 50
@@ -63,18 +65,69 @@ object SmsAlertSender {
 
         val message = SmsBackupAlert.restrictedAppMessage(appLabel)
 
+        sendSms(context, prefs, phoneNumber!!, message, blockedPackage, triggeredAtMs) {
+            markSent(prefs, blockedPackage)
+        }
+    }
+
+    /**
+     * Backup SMS when the child opens the turn-off screen for uninstall
+     * protection ([ProtectionSmsAlert.KIND_ATTEMPT]) or turns it off
+     * ([ProtectionSmsAlert.KIND_DISABLED]). At most 5 a day in total.
+     */
+    fun maybeSendProtectionAlert(context: Context, kind: String, triggeredAtMs: Long) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val phoneNumber = prefs.getString(PHONE_NUMBER_KEY, null)
+        val paired = !prefs.getString(ACTIVE_PROFILE_KEY, null).isNullOrBlank()
+        val now = System.currentTimeMillis()
+        val sentTimes = protectionSentTimes(prefs)
+
+        if (!ProtectionSmsAlert.shouldSend(
+                phoneNumber, hasSmsPermission(context), paired, sentTimes, now,
+            )
+        ) return
+
+        sendSms(
+            context, prefs, phoneNumber!!, ProtectionSmsAlert.messageFor(kind),
+            kind, triggeredAtMs,
+        ) {
+            val kept = ProtectionSmsAlert.recent(sentTimes, now) + now
+            prefs.edit().putString(PROTECTION_SENT_KEY, JSONArray(kept).toString()).apply()
+        }
+    }
+
+    private fun protectionSentTimes(prefs: SharedPreferences): List<Long> = try {
+        val arr = JSONArray(prefs.getString(PROTECTION_SENT_KEY, "[]") ?: "[]")
+        (0 until arr.length()).map { arr.optLong(it, 0L) }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /**
+     * Sends [message] and records sent/delivered under [logKey].
+     * [markAttempt] runs only once a send is actually going to be tried.
+     */
+    private fun sendSms(
+        context: Context,
+        prefs: SharedPreferences,
+        phoneNumber: String,
+        message: String,
+        logKey: String,
+        triggeredAtMs: Long,
+        markAttempt: () -> Unit,
+    ) {
         try {
             val smsManager = getSmsManager(context) ?: run {
-                recordOutcome(context, blockedPackage, "failed_no_manager", triggeredAtMs)
+                recordOutcome(context, logKey, "failed_no_manager", triggeredAtMs)
                 return
             }
 
             val sentPI = PendingIntent.getBroadcast(
                 context,
-                blockedPackage.hashCode(),
+                logKey.hashCode(),
                 Intent(ACTION_SMS_SENT).apply {
                     setPackage(context.packageName)
-                    putExtra(EXTRA_PACKAGE_NAME, blockedPackage)
+                    putExtra(EXTRA_PACKAGE_NAME, logKey)
                     putExtra(EXTRA_TRIGGERED_AT_MS, triggeredAtMs)
                 },
                 pendingIntentFlags(),
@@ -82,10 +135,10 @@ object SmsAlertSender {
 
             val deliveredPI = PendingIntent.getBroadcast(
                 context,
-                blockedPackage.hashCode() + 1,
+                logKey.hashCode() + 1,
                 Intent(ACTION_SMS_DELIVERED).apply {
                     setPackage(context.packageName)
-                    putExtra(EXTRA_PACKAGE_NAME, blockedPackage)
+                    putExtra(EXTRA_PACKAGE_NAME, logKey)
                     putExtra(EXTRA_TRIGGERED_AT_MS, triggeredAtMs)
                 },
                 pendingIntentFlags(),
@@ -101,11 +154,25 @@ object SmsAlertSender {
             // cooldown period (and every day after) with no outcome
             // recorded at all - masking a permanent failure of this whole
             // backup channel as a one-time blip.
-            markSent(prefs, blockedPackage)
+            markAttempt()
 
-            smsManager.sendTextMessage(phoneNumber, null, message, sentPI, deliveredPI)
+            // A text over one SMS (160 plain characters, or 70 when the app
+            // name has emoji or non-Latin letters) is refused by
+            // sendTextMessage on many phones, so longer texts go as parts.
+            // Only the last part reports sent/delivered, so Reports still
+            // counts one alert.
+            val parts = smsManager.divideMessage(message)
+            if (parts.size <= 1) {
+                smsManager.sendTextMessage(phoneNumber, null, message, sentPI, deliveredPI)
+            } else {
+                val sentList = ArrayList<PendingIntent?>(parts.map { null })
+                val deliveredList = ArrayList<PendingIntent?>(parts.map { null })
+                sentList[parts.size - 1] = sentPI
+                deliveredList[parts.size - 1] = deliveredPI
+                smsManager.sendMultipartTextMessage(phoneNumber, null, parts, sentList, deliveredList)
+            }
         } catch (_: Exception) {
-            recordOutcome(context, blockedPackage, "failed_exception", triggeredAtMs)
+            recordOutcome(context, logKey, "failed_exception", triggeredAtMs)
         }
     }
 

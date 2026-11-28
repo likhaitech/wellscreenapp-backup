@@ -20,7 +20,12 @@ class SmsBackupAlertCase116Test {
         assertTrue(SmsBackupAlert.shouldSend(verified, hasPermission = true, onCooldown = false))
         assertFalse(SmsBackupAlert.shouldSend(null, hasPermission = true, onCooldown = false))
         val text = SmsBackupAlert.restrictedAppMessage("TikTok")
-        assertEquals("WellScreen alert: \"TikTok\" was opened and blocked on your child's device.", text)
+        assertEquals(
+            "WellScreen alert: Your child tried to open TikTok, which you blocked. " +
+                "WellScreen kept it closed. See Reports in the WellScreen app.",
+            text,
+        )
+        assertTrue("fits in one SMS", text.length <= 160)
         "A blocked TikTok opens with no internet: the SMS \"$text\" is sent to the verified number over the mobile network (none without a number)"
     }
 }

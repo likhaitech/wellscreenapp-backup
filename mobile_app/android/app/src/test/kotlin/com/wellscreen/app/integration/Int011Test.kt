@@ -28,7 +28,12 @@ class Int011Test {
         // No internet is needed - it goes over the mobile network.
         assertTrue(SmsBackupAlert.shouldSend(verified, hasPermission = true, onCooldown = false))
         val text = SmsBackupAlert.restrictedAppMessage("TikTok")
-        assertEquals("WellScreen alert: \"TikTok\" was opened and blocked on your child's device.", text)
+        assertEquals(
+            "WellScreen alert: Your child tried to open TikTok, which you blocked. " +
+                "WellScreen kept it closed. See Reports in the WellScreen app.",
+            text,
+        )
+        assertTrue("fits in one SMS", text.length <= 160)
         // Once per app per day, and never without a number or permission.
         assertFalse(SmsBackupAlert.shouldSend(verified, hasPermission = true, onCooldown = true))
         assertFalse(SmsBackupAlert.shouldSend(null, hasPermission = true, onCooldown = false))

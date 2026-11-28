@@ -43,7 +43,17 @@ class WellScreenDeviceAdminReceiver : DeviceAdminReceiver() {
         // writes this warning into the broadcast's result extras after we
         // return, which fails if the result was handed to goAsync().
         sendDisableAttemptAlert(context.applicationContext)
+        sendProtectionSms(context.applicationContext, ProtectionSmsAlert.KIND_ATTEMPT)
         return "Disabling WellScreen removes its uninstall protection. Please discuss this with your parent or guardian before continuing."
+    }
+
+    /** Backup SMS to the guardian (max 5 a day); never throws. */
+    private fun sendProtectionSms(context: Context, kind: String) {
+        try {
+            SmsAlertSender.maybeSendProtectionAlert(context, kind, System.currentTimeMillis())
+        } catch (e: Exception) {
+            Log.w(TAG, "Protection SMS failed: ${e.javaClass.simpleName}")
+        }
     }
 
     /** Best effort, one try, never blocks the warning dialog. */
@@ -78,6 +88,9 @@ class WellScreenDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onDisabled(context: Context, intent: Intent) {
         super.onDisabled(context, intent)
+
+        // Backup SMS first: it needs no internet or sign-in.
+        sendProtectionSms(context.applicationContext, ProtectionSmsAlert.KIND_DISABLED)
 
         val prefs = context.getSharedPreferences(
             PREFS, Context.MODE_PRIVATE
