@@ -167,6 +167,7 @@ class _ChildHomeScreenState extends State<ChildHomeScreen>
   String? _cachedParentPhoneNumber;
   List<Map<String, dynamic>> _smsAlertLog = [];
   String? _syncedProfileIdForPhoneNumber;
+  DateTime? _lastPhoneNumberCheck;
 
   // Synchronization status (see SyncStatusService / _attemptFirestoreSync
   // below). cloud_firestore's set()/update() Futures hang indefinitely when
@@ -444,11 +445,19 @@ class _ChildHomeScreenState extends State<ChildHomeScreen>
     // private users/{uid} record, and cannot change this field itself.
     final profileId = (data['pairedChildProfileId'] ?? '').toString();
 
-    if (profileId.isEmpty || profileId == _syncedProfileIdForPhoneNumber) {
+    // Re-check at most once a minute, so the guardian turning SMS alerts
+    // off/on or removing the number reaches this phone without a restart.
+    final now = DateTime.now();
+    if (profileId.isEmpty ||
+        (profileId == _syncedProfileIdForPhoneNumber &&
+            _lastPhoneNumberCheck != null &&
+            now.difference(_lastPhoneNumberCheck!) <
+                const Duration(minutes: 1))) {
       return;
     }
 
     _syncedProfileIdForPhoneNumber = profileId;
+    _lastPhoneNumberCheck = now;
 
     try {
       final doc = await FirebaseFirestore.instance
@@ -5304,8 +5313,8 @@ class _ChildHomeScreenState extends State<ChildHomeScreen>
           '${_maskPhoneNumber(_cachedParentPhoneNumber!)}.';
     } else {
       smsSubtitle =
-          'Permission granted, but your parent hasn\'t added a phone number '
-          'yet in their Profile Settings.';
+          'Permission granted. No guardian number yet, or your guardian '
+          'turned SMS alerts off in their Profile Settings.';
     }
     if (connected && _smsAlertLog.isNotEmpty) {
       smsSubtitle =

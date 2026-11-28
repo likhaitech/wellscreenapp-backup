@@ -53,4 +53,31 @@ void main() {
       );
     });
   });
+
+  group('ParentPhoneSyncService.numberForChildren', () {
+    test('passes the verified number on while SMS alerts are on', () {
+      expect(
+        ParentPhoneSyncService.numberForChildren(
+          verifiedPhone: '+639171234567',
+          smsAlertsEnabled: true,
+        ),
+        '+639171234567',
+      );
+    });
+
+    test('removes the number from the children when SMS alerts are off', () {
+      final number = ParentPhoneSyncService.numberForChildren(
+        verifiedPhone: '+639171234567',
+        smsAlertsEnabled: false,
+      );
+      expect(number, isNull);
+      expect(
+        ParentPhoneSyncService.numberToStore(
+          verifiedPhone: number,
+          storedPhone: '+639171234567',
+        ),
+        '',
+      );
+    });
+  });
 }

@@ -45,6 +45,74 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   bool isSaving = false;
   bool isChangingPassword = false;
 
+  /// Guardian's SMS backup alerts switch (null while loading).
+  bool? smsAlertsOn;
+  bool smsBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ParentPhoneSyncService.smsAlertsEnabled().then((on) {
+      if (mounted) setState(() => smsAlertsOn = on);
+    });
+  }
+
+  void _showSnack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> toggleSmsAlerts(bool on) async {
+    setState(() {
+      smsBusy = true;
+      smsAlertsOn = on;
+    });
+    final ok = await ParentPhoneSyncService.setSmsAlertsEnabled(on);
+    if (!mounted) return;
+    setState(() => smsBusy = false);
+    _showSnack(
+      ok
+          ? (on
+                ? 'SMS backup alerts are on. Your child\'s phone will text this number.'
+                : 'SMS backup alerts are off. Your child\'s phone will stop texting you.')
+          : 'Saved on this phone. It will reach your child\'s phone once you are online.',
+    );
+  }
+
+  Future<void> confirmRemoveNumber() async {
+    final phone = FirebaseAuth.instance.currentUser?.phoneNumber ?? '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remove mobile number?'),
+        content: Text(
+          '$phone will be removed from your account. Your child\'s phone '
+          'will stop sending SMS backup alerts until you verify a number '
+          'again. App alerts still work.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => smsBusy = true);
+    final error = await ParentPhoneSyncService.removeVerifiedNumber();
+    if (!mounted) return;
+    setState(() => smsBusy = false);
+    _showSnack(error ?? 'Mobile number removed.');
+  }
+
   @override
   void dispose() {
     fullNameController.dispose();
@@ -759,6 +827,21 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                         : 'Verify a mobile number with an SMS code.',
                     onTap: openPhoneVerification,
                   ),
+                  if (role == 'parent' &&
+                      FirebaseAuth.instance.currentUser?.phoneNumber
+                              ?.isNotEmpty ==
+                          true) ...[
+                    _smsAlertsSwitchTile(),
+                    _settingsTile(
+                      icon: Icons.phonelink_erase_rounded,
+                      iconColor: AppColors.danger,
+                      backgroundColor: softRed,
+                      title: 'Remove Mobile Number',
+                      subtitle:
+                          'Unlink this number. SMS backup alerts stop until you verify again.',
+                      onTap: smsBusy ? () {} : confirmRemoveNumber,
+                    ),
+                  ],
                 ],
               ),
               if (shouldShowPhoneVerificationHint(
@@ -929,6 +1012,41 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  /// On/off switch for the SMS backup alerts the child's phone sends.
+  Widget _smsAlertsSwitchTile() {
+    final on = smsAlertsOn ?? true;
+    return SwitchListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      secondary: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: softBlue,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Icon(Icons.sms_outlined, color: purple, size: 20),
+      ),
+      title: const Text(
+        'SMS Backup Alerts',
+        style: TextStyle(
+          color: darkText,
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      subtitle: Text(
+        on
+            ? 'On. Your child\'s phone texts you for blocked apps and uninstall protection.'
+            : 'Off. Your child\'s phone will not text you. App alerts still work.',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: grayText, fontSize: 12, height: 1.3),
+      ),
+      value: on,
+      onChanged: (smsAlertsOn == null || smsBusy) ? null : toggleSmsAlerts,
     );
   }
 
