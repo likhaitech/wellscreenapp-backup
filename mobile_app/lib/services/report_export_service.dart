@@ -10,6 +10,8 @@ import 'package:share_plus/share_plus.dart';
 import '../models/daily_goal.dart';
 import '../utils/child_name.dart';
 import 'daily_usage_history.dart';
+import 'period_usage_report.dart';
+import 'sync_report.dart';
 import 'weekly_summary.dart';
 
 /// Builds a PDF export of a child profile's latest report data (usage,
@@ -24,7 +26,10 @@ import 'weekly_summary.dart';
 class ReportExportService {
   const ReportExportService._();
 
-  static Future<String> exportChildReport(String childProfileId) async {
+  static Future<String> exportChildReport(
+    String childProfileId, {
+    ReportPeriod period = ReportPeriod.weekly,
+  }) async {
     if (childProfileId.isEmpty) {
       throw ArgumentError('childProfileId must not be empty.');
     }
@@ -47,13 +52,13 @@ class ReportExportService {
     } catch (_) {
       logo = null; // The report still works without the logo.
     }
-    final pdf = buildReport(data, generatedAt, logo: logo);
+    final pdf = buildReport(data, generatedAt, logo: logo, period: period);
 
     final directory = await getTemporaryDirectory();
     final safeChildName = childName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
     final timestamp = generatedAt.millisecondsSinceEpoch;
     final file = File(
-      '${directory.path}/wellscreen_report_${safeChildName}_$timestamp.pdf',
+      '${directory.path}/wellscreen_${period.name}_report_${safeChildName}_$timestamp.pdf',
     );
     await file.writeAsBytes(await pdf.save());
 
@@ -67,8 +72,8 @@ class ReportExportService {
     final shareResult = await SharePlus.instance.share(
       ShareParams(
         files: [XFile(file.path, mimeType: 'application/pdf')],
-        text: 'WellScreen report for $childName',
-        subject: 'WellScreen Report - $childName',
+        text: 'WellScreen ${period.label.toLowerCase()} report for $childName',
+        subject: 'WellScreen ${period.label} Report - $childName',
       ),
     );
 
@@ -89,6 +94,7 @@ class ReportExportService {
     Map<String, dynamic> data,
     DateTime generatedAt, {
     Uint8List? logo,
+    ReportPeriod period = ReportPeriod.weekly,
   }) {
     final childName = childNameOf(data, fallback: 'Child Profile');
     final logoImage = logo == null ? null : pw.MemoryImage(logo);
@@ -106,6 +112,8 @@ class ReportExportService {
           ),
         ),
         build: (context) => [
+          _buildPeriodSection(data, generatedAt, period),
+          pw.SizedBox(height: 18),
           _buildUsageSection(data),
           pw.SizedBox(height: 18),
           _buildWeeklySection(data, generatedAt),
@@ -115,10 +123,220 @@ class ReportExportService {
           _buildLocationSection(data),
           pw.SizedBox(height: 18),
           _buildAlertsSection(data),
+          pw.SizedBox(height: 18),
+          _buildSyncSection(data, generatedAt),
         ],
       ),
     );
     return pdf;
+  }
+
+  static const _months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
+  static String _shortDate(DateTime d) => '${_months[d.month - 1]} ${d.day}';
+
+  /// The usage report for the period the guardian chose (Daily, Weekly
+  /// or Monthly), with one bar per day for weekly and monthly.
+  static pw.Widget _buildPeriodSection(
+    Map<String, dynamic> data,
+    DateTime now,
+    ReportPeriod period,
+  ) {
+    final goal = DailyGoal.durationFor(data);
+    final report = PeriodUsageReport.from(
+      totals: weeklyTotals(data, now),
+      goal: goal,
+      now: now,
+      period: period,
+    );
+    final range = report.days.length == 1
+        ? _shortDate(report.days.first.key)
+        : '${_shortDate(report.days.first.key)} - '
+              '${_shortDate(report.days.last.key)}';
+    final title = '${period.label} Usage Report (${period.title}, $range)';
+    if (!report.hasData) {
+      return pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          _sectionTitle(title),
+          _emptyNote('No screen time synced for this period.'),
+        ],
+      );
+    }
+    final percent = report.percentVsPrevious;
+    final comparison = percent == null
+        ? (period == ReportPeriod.monthly
+              ? 'Not available (the phone keeps 35 days)'
+              : 'Not enough data yet')
+        : percent == 0
+        ? 'About the same'
+        : '${percent.abs()}% ${percent > 0 ? 'more' : 'less'}';
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        _sectionTitle(title),
+        _kv('Total screen time', formatDuration(report.total.inMilliseconds)),
+        _kv('Daily goal', formatDuration(goal.inMilliseconds)),
+        if (period != ReportPeriod.daily) ...[
+          _kv(
+            'Daily average',
+            formatDuration(report.dailyAverage!.inMilliseconds),
+          ),
+          _kv(
+            'Days over the goal',
+            '${report.daysOverGoal} of ${report.daysWithData} days with data',
+          ),
+          if (report.busiest != null)
+            _kv(
+              'Busiest day',
+              '${_shortDate(report.busiest!.key)} - '
+                  '${formatDuration(report.busiest!.value.inMilliseconds)}',
+            ),
+        ] else
+          _kv(
+            'Goal status',
+            report.daysOverGoal > 0 ? 'Over the goal' : 'Within the goal',
+          ),
+        _kv('Compared with ${period.previousName}', comparison),
+        if (period != ReportPeriod.daily) ...[
+          pw.SizedBox(height: 10),
+          _periodBarChart(report, goal),
+        ],
+      ],
+    );
+  }
+
+  /// One bar per day for the chosen period; red when over the goal,
+  /// grey when there is no reading.
+  static pw.Widget _periodBarChart(PeriodUsageReport report, Duration goal) {
+    const height = 90.0;
+    var maxMs = goal.inMilliseconds;
+    for (final d in report.days) {
+      final ms = d.value?.inMilliseconds ?? 0;
+      if (ms > maxMs) maxMs = ms;
+    }
+    if (maxMs <= 0) maxMs = 1;
+    final goalY = goal > Duration.zero ? height * goal.inMilliseconds / maxMs : null;
+    final barWidth = report.days.length > 7 ? 9.0 : 18.0;
+    return pw.Container(
+      padding: const pw.EdgeInsets.all(10),
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
+        borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+      ),
+      child: pw.Column(
+        children: [
+          pw.SizedBox(
+            height: height,
+            child: pw.Stack(
+              children: [
+                if (goalY != null)
+                  pw.Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: goalY,
+                    child: pw.Container(height: 0.8, color: _goalLine),
+                  ),
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    for (final d in report.days)
+                      pw.Expanded(
+                        child: pw.Align(
+                          alignment: pw.Alignment.bottomCenter,
+                          child: pw.Container(
+                            width: barWidth,
+                            height: d.value == null
+                                ? 3
+                                : (height * d.value!.inMilliseconds / maxMs)
+                                      .clamp(3.0, height),
+                            color: d.value == null
+                                ? _noData
+                                : (goal > Duration.zero && d.value! > goal
+                                      ? _danger
+                                      : _primary),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 3),
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text(
+                _shortDate(report.days.first.key),
+                style: const pw.TextStyle(fontSize: 8),
+              ),
+              pw.Text(
+                _shortDate(report.days.last.key),
+                style: const pw.TextStyle(fontSize: 8),
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text(
+            'Blue: within goal   Red: over goal   Grey: no data   Line: daily '
+            'goal (${formatDuration(goal.inMilliseconds)})',
+            style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey700),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Synchronization Report: status, offline records and failed attempts.
+  static pw.Widget _buildSyncSection(Map<String, dynamic> data, DateTime now) {
+    final log = decodeLog(data['syncLog']);
+    final updatedAt = data['usageReportUpdatedAt'];
+    final sync = SyncReport.from(
+      log: log,
+      lastUpdated: updatedAt is Timestamp ? updatedAt.toDate() : null,
+      now: now,
+    );
+    final failures = log.where((e) => SyncReport.isFailure(e['outcome']));
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        _sectionTitle('Synchronization Report'),
+        _kv('Status', sync.healthLabel),
+        _kv(
+          'Last synced',
+          sync.lastUpdated == null
+              ? 'Never'
+              : formatTimestamp(sync.lastUpdated!.millisecondsSinceEpoch),
+        ),
+        _kv('Successful syncs', '${sync.successful}'),
+        _kv('Records saved offline', '${sync.offlineRecords}'),
+        _kv(
+          'Offline records delivered later',
+          '${sync.recoveredAfterOffline}',
+        ),
+        _kv('Failed sync attempts', '${sync.failed}'),
+        if (failures.isNotEmpty) ...[
+          pw.SizedBox(height: 8),
+          pw.Text(
+            'Most recent failed attempts:',
+            style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+          ),
+          for (final entry in failures.toList().reversed.take(10))
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(top: 2, left: 8),
+              child: pw.Text(
+                '- ${entry['outcome'] == 'failed_timeout' ? 'Timed out' : 'Error'}'
+                ' · ${formatTimestamp(entry['timestampMs'])}',
+                style: const pw.TextStyle(fontSize: 9),
+              ),
+            ),
+        ],
+      ],
+    );
   }
 
   // -------------------------------------------------------------------

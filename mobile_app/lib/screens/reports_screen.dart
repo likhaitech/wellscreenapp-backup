@@ -4,12 +4,16 @@ import '../widgets/wellscreen_ui.dart';
 
 import '../services/block_reason_label.dart';
 import '../services/location_geocoding_service.dart';
+import '../services/period_usage_report.dart';
 import '../services/report_export_service.dart';
 import '../services/site_category_service.dart';
 import '../services/sms_alert_label.dart';
+import '../services/sync_report.dart';
 import '../theme/app_theme.dart';
 import 'gps_map_screen.dart';
 import '../widgets/brand_app_icon.dart';
+import '../widgets/period_usage_report_card.dart';
+import '../widgets/sync_report_card.dart';
 
 /// Small "All OK" / "N failed" status pill, shared by every log section on
 /// the Alerts tab - lets a section's health be read from its collapsed
@@ -558,18 +562,24 @@ class ReportsScreen extends StatelessWidget {
   /// [ReportExportService], which does its own one-off Firestore read
   /// rather than reusing this screen's live stream - see that service's
   /// class doc comment) and opens the platform share sheet on it.
-  Future<void> _exportReport(BuildContext context) async {
+  Future<void> _exportReport(
+    BuildContext context, {
+    ReportPeriod period = ReportPeriod.weekly,
+  }) async {
     final messenger = ScaffoldMessenger.of(context);
 
     messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Generating report...'),
-        duration: Duration(seconds: 2),
+      SnackBar(
+        content: Text('Generating ${period.label.toLowerCase()} report...'),
+        duration: const Duration(seconds: 2),
       ),
     );
 
     try {
-      await ReportExportService.exportChildReport(childProfileId);
+      await ReportExportService.exportChildReport(
+        childProfileId,
+        period: period,
+      );
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(content: Text('Failed to export report: $e')),
@@ -601,6 +611,10 @@ class ReportsScreen extends StatelessWidget {
             message: 'No usage data synced yet. Ask your child to open '
                 'WellScreen and tap "Sync Usage".',
           ),
+        PeriodUsageReportCard(
+          data: data,
+          onExport: (period) => _exportReport(context, period: period),
+        ),
         if (report is Map)
           _usagePatternCard(context, Map<String, dynamic>.from(report)),
         if (mlRiskAssessment is Map)
@@ -988,6 +1002,15 @@ class ReportsScreen extends StatelessWidget {
           _alertsHeroBanner(totalEvents: totalEvents, totalFailed: totalFailed),
           const SizedBox(height: AppSpacing.md),
         ],
+        SyncReportCard(
+          report: SyncReport.from(
+            log: syncLog,
+            lastUpdated: data['usageReportUpdatedAt'] is Timestamp
+                ? (data['usageReportUpdatedAt'] as Timestamp).toDate()
+                : null,
+            now: DateTime.now(),
+          ),
+        ),
         for (final section in sections) section.$3,
       ],
     );
