@@ -84,6 +84,14 @@ more of each depth-7 tree's leaves).
 
 ### Fixing weak High Risk recall (6,000 -> 60,000 records)
 
+> **Current numbers (7-feature model):** the history below was measured on
+> the earlier 5-feature model, so its percentages no longer match the app.
+> `python3 tune_model.py` (scikit-learn 1.8.0) re-runs both tuning steps on
+> the current model and writes `output/tuning_report.txt`: the 12-setting
+> grid (5-fold CV on the 42,000 training records only) and the dataset-size
+> study (6,000 / 30,000 / 60,000 / 100,000 records). Those are the numbers
+> reported in the manuscript (Chapter IV, Tables 47 and 48).
+
 At the original 6,000-record dataset size, High Risk recall was only
 ~70% (42/60 caught in the reported test split) - the weakest number for
 the metric the manuscript says to prioritize first. Before changing

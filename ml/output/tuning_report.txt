@@ -1,0 +1,24 @@
+WellScreen Random Forest - tuning record
+============================================================
+
+1. Hyperparameter tuning (5-fold CV on the 42,000 training records)
+ trees  depth  class_weight  High Risk recall  macro F1  accuracy
+    60      6      balanced             0.911     0.846     0.881
+    60      6          None             0.675     0.876     0.920
+    60      7      balanced             0.909     0.880     0.916
+    60      7          None             0.806     0.928     0.954
+    60      8      balanced             0.905     0.912     0.939
+    60      8          None             0.854     0.947     0.967
+   100      6      balanced             0.911     0.845     0.882
+   100      6          None             0.688     0.880     0.923
+   100      7      balanced             0.909     0.884     0.919
+   100      7          None             0.800     0.926     0.952
+   100      8      balanced             0.905     0.913     0.941
+   100      8          None             0.867     0.950     0.967
+
+2. Dataset size (5-fold CV, 60 trees, depth 7, balanced, all records)
+ records  High Risk  High Risk recall  macro F1  accuracy
+    6000        477             0.836     0.869     0.901
+   30000       2385             0.914     0.881     0.914
+   60000       4760             0.913     0.885     0.919
+  100000       7880             0.919     0.883     0.917
