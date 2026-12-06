@@ -125,8 +125,11 @@ object SmsAlertSender {
             val sentPI = PendingIntent.getBroadcast(
                 context,
                 logKey.hashCode(),
-                Intent(ACTION_SMS_SENT).apply {
-                    setPackage(context.packageName)
+                // Explicit intent: the receivers are declared without an
+                // intent filter, so an action-only broadcast never reached
+                // them and no SMS result was ever logged for Reports.
+                Intent(context, SmsSentReceiver::class.java).apply {
+                    action = ACTION_SMS_SENT
                     putExtra(EXTRA_PACKAGE_NAME, logKey)
                     putExtra(EXTRA_TRIGGERED_AT_MS, triggeredAtMs)
                 },
@@ -136,8 +139,8 @@ object SmsAlertSender {
             val deliveredPI = PendingIntent.getBroadcast(
                 context,
                 logKey.hashCode() + 1,
-                Intent(ACTION_SMS_DELIVERED).apply {
-                    setPackage(context.packageName)
+                Intent(context, SmsDeliveredReceiver::class.java).apply {
+                    action = ACTION_SMS_DELIVERED
                     putExtra(EXTRA_PACKAGE_NAME, logKey)
                     putExtra(EXTRA_TRIGGERED_AT_MS, triggeredAtMs)
                 },
